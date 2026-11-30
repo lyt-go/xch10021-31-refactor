@@ -28,7 +28,7 @@
       </span>
     </p>
 
-    <form class="filter-bar" @submit.prevent="reload">
+    <form class="filter-bar" @submit.prevent="reload()">
       <label v-for="field in filterFields" :key="field" class="filter-item">
         <span>{{ field }}</span>
         <input v-model="filters[field]" :data-testid="`filter-${field}`" :placeholder="`按${field}检索`" />
@@ -94,27 +94,31 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted } from 'vue'
 
-import {
-  createEntry,
-  downloadEntries,
-  listEntries,
-  moduleMeta,
-  runAction as applyAction,
-} from '@/api/backend-service'
-import type { EntryRow } from '@/data/types'
+import { downloadEntries, moduleMeta } from '@/api/backend-service'
+import { useWorkbenchSession } from '@/composables/useWorkbenchSession'
 
 const props = defineProps<{ moduleKey: string }>()
 const meta = moduleMeta(props.moduleKey)
-const rows = ref<EntryRow[]>([])
-const total = ref(0)
-const errorMessage = ref('')
-const filters = ref<Record<string, string>>({})
+
+// 登记、业务动作和回执回刷的归属处理收拢在会话里，视图只绑定会话暴露的状态。
+const {
+  rows,
+  total,
+  errorMessage,
+  filters,
+  showCreate,
+  creating,
+  createValues,
+  reload,
+  resetFilters,
+  openCreate,
+  submitCreate,
+  runAction,
+} = useWorkbenchSession(meta)
+
 const filterFields = meta.fields.slice(0, 3)
-const showCreate = ref(false)
-const creating = ref(false)
-const createValues = ref<Record<string, string>>({})
 const stats = computed(() => [
   { label: meta.metrics[0], value: total.value },
   { label: meta.metrics[1], value: rows.value.filter((row) => row.status === meta.statuses[1]).length },
@@ -130,11 +134,6 @@ const statusSummary = computed(() =>
   })),
 )
 
-function resetFilters() {
-  filters.value = {}
-  void reload()
-}
-
 async function exportRows() {
   errorMessage.value = ''
   try {
@@ -144,51 +143,5 @@ async function exportRows() {
   }
 }
 
-function openCreate() {
-  createValues.value = Object.fromEntries(meta.fields.map((field) => [field, '']))
-  errorMessage.value = ''
-  showCreate.value = true
-}
-
-async function submitCreate() {
-  creating.value = true
-  errorMessage.value = ''
-  try {
-    const result = await createEntry(meta.key, createValues.value)
-    if (!result.ok) throw new Error(result.message)
-    showCreate.value = false
-    await reload()
-  } catch (error) {
-    errorMessage.value = error instanceof Error ? error.message : '登记失败'
-  } finally {
-    creating.value = false
-  }
-}
-
-async function runAction(action: string, row: EntryRow) {
-  errorMessage.value = ''
-  try {
-    const result = await applyAction(meta.key, Number(row.id), action)
-    if (!result.ok) throw new Error(result.message)
-    await reload()
-  } catch (error) {
-    errorMessage.value = error instanceof Error ? error.message : '操作失败'
-  }
-}
-
-let requestNumber = 0
-async function reload() {
-  const current = ++requestNumber
-  errorMessage.value = ''
-  try {
-    const payload = await listEntries(meta.key, filters.value)
-    if (current !== requestNumber) return
-    rows.value = payload.items
-    total.value = payload.total
-  } catch (error) {
-    if (current === requestNumber) errorMessage.value = error instanceof Error ? error.message : '业务列表读取失败'
-  }
-}
-
-onMounted(reload)
+onMounted(() => reload('query'))
 </script>
